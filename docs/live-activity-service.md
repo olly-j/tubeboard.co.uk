@@ -742,8 +742,8 @@ Keep `WIDGET_PUSH_WORKER_ENABLED=true` to accept widget registrations, renewals
 and deletions using the existing contract. This is the only mode that starts the
 widget worker when the existing encryption configuration is ready. Set
 `WIDGET_PUSH_TIMED_HINTS_ENABLED=true` to opt in to periodic WidgetKit hints.
-The default and the value in `fly.toml` are both `false`. The worker then runs
-local expiry maintenance six seconds after startup and every 60 seconds on its
+Timed hints default to off when the setting is absent. With timed hints off,
+the worker runs local expiry maintenance six seconds after startup and every 60 seconds on its
 regular timer while the process is running. Expired leases lose their ciphertext
 and old revision records are pruned under the original retention clocks even
 when nobody calls the registration endpoint. WidgetKit's ordinary timeline
@@ -757,20 +757,30 @@ and maintenance only. Both fields are `false` when the overall widget feature
 is disabled. In that mode the widget registration endpoint still returns HTTP
 503 and the process starts no widget worker.
 
-Apply or reverse the setting through the approved deployment process because
-the server reads it once at startup. For rollback, restore
-`WIDGET_PUSH_TIMED_HINTS_ENABLED=true` with the same reviewed code and persistent
-volume, then confirm both health fields are `true`. Re-enabling hints resumes
-still-valid leases with their original send floors and backoff. Expired leases
-need the usual verified renewal. Preserve the existing volume and notification
-credentials when changing this setting.
+With timed hints enabled, `WIDGET_PUSH_TIMED_HINT_INTERVAL_MS` selects a minimum
+admission interval of `60000` (legacy), `120000` or `180000` milliseconds. Local
+configuration without this variable keeps the legacy interval. The production
+Fly configuration explicitly enables the approved 120-second mode so subsequent
+normal deploys retain it. An unsupported setting leaves registration and
+cleanup enabled and sends no timed hints. The effective interval is reported as `widgetPushTimedHintIntervalMs` in
+`/healthz`, with `null` whenever timed hints cannot run.
+
+Apply or reverse these settings through the approved deployment process. The
+server reads them once at startup. To return to maintenance-only mode, set
+`WIDGET_PUSH_TIMED_HINTS_ENABLED=false` and confirm health reports timed hints
+disabled and a null interval. Re-enabling hints resumes still-valid leases
+subject to their last durable attempt and any existing retry deadline.
+Expired leases need the usual verified renewal. Preserve the existing volume
+and notification credentials when changing these settings.
 
 When timed hints are enabled, the same serial worker makes no TfL requests. It
 wakes every five seconds by default, configurable from one to 60 seconds, admits
 at most 16 hints within a 15-second cycle, and caps each APNs transport at the
 smaller of five seconds and the remaining cycle budget. Original creation and
-last-attempt times determine due ordering. Durable admission sets a 60-second
-floor per environment and token. Renewal preserves that floor and backoff.
+last-attempt times determine due ordering. Durable admission applies the
+configured floor per APNs environment and token. An unchanged-data hour can
+admit at most 60, 30 or 20 attempts respectively at the 60-, 120- or 180-second
+floor. Renewal and restart preserve the last attempt and retry deadline.
 HTTP 429 backs off five minutes. Transient failures start with a two-minute
 backoff and extend to one hour. Configuration errors back off for at least
 ten minutes. Invalid tokens lose ciphertext and retain the revision record.
@@ -778,7 +788,9 @@ Stopping the worker aborts the sole in-flight request and clears timers.
 The worker checks the lease generation after each relevant await so a completion
 from an obsolete lease cannot acknowledge, retire or back off a newer route.
 A due lease can receive a hint even if widget data is unchanged. The worker
-does not compare content or detect content changes.
+does not compare content or detect content changes. A hint asks WidgetKit to
+reload. Delivery and the resulting fetch or render depend on connectivity,
+system scheduling and valid source data. A hint does not extend source expiry.
 
 Each payload is exactly `{"aps":{"content-changed":true}}`, with push type
 `widgets`, fixed containing-app topic

@@ -211,8 +211,17 @@ test('idle cycles perform no writes while real expiry cleanup commits once', asy
   } finally { fs.writeFile = original; }
 });
 
-test('unchanged widget lease sends zero hints by default and 60 hints in an opt-in hour', async t => {
-  for (const [name, config, expectedHints] of [['default', maintenanceConfig, 0], ['opt-in', timedConfig, 60]]) {
+test('unchanged widget leases honor the selected timed hint rate or send nothing', async t => {
+  const configFor = interval => loadWidgetPushConfig({
+    ...widgetEnv, WIDGET_PUSH_TIMED_HINTS_ENABLED: 'true', WIDGET_PUSH_TIMED_HINT_INTERVAL_MS: interval,
+  }, { encryptionKey: key });
+  for (const [name, config, minimumInterval, expectedHints] of [
+    ['maintenance only', maintenanceConfig, null, 0],
+    ['legacy opt-in', timedConfig, 60_000, 60],
+    ['two-minute safety net', configFor('120000'), 120_000, 30],
+    ['three-minute safety net', configFor('180000'), 180_000, 20],
+    ['invalid safety net fails closed', configFor('119999'), null, 0],
+  ]) {
     await t.test(name, async t => {
       const store = await fixture(t);
       await put(store, payload({ kinds: [...WIDGET_KINDS] }));
@@ -228,7 +237,7 @@ test('unchanged widget lease sends zero hints by default and 60 hints in an opt-
       }
       assert.equal(sentAt.length, expectedHints);
       if (expectedHints === 0) assert.deepEqual(store.state, initialState);
-      else assert.ok(sentAt.slice(1).every((offset, index) => offset - sentAt[index] === 60_000));
+      else assert.ok(sentAt.slice(1).every((offset, index) => offset - sentAt[index] === minimumInterval));
     });
   }
 });
@@ -268,6 +277,49 @@ test('re-enabling timed hints preserves the original lease and last-attempt floo
   assert.equal(store.state.records[0].leaseExpiresAt, now + WIDGET_LIMITS.leaseMs);
 });
 
+test('three-minute opt-in respects older attempts, renewal, restart and longer backoff', async t => {
+  let store = await fixture(t);
+  await put(store);
+  const threeMinutes = loadWidgetPushConfig({
+    ...widgetEnv, WIDGET_PUSH_TIMED_HINTS_ENABLED: 'true', WIDGET_PUSH_TIMED_HINT_INTERVAL_MS: '180000',
+  }, { encryptionKey: key });
+  const attempts = [];
+  const cycle = (config, offset, result) => runWidgetPushWorkerCycle({
+    store, config, clock: () => now + offset,
+    pushImpl: async () => { attempts.push(offset); return result; },
+  });
+
+  await cycle(timedConfig, 0, 'accepted');
+  await put(store, payload(), now + 30_000);
+  store = new WidgetPushStore(store.filePath, key);
+  await cycle(threeMinutes, 60_000, 'accepted');
+  await cycle(threeMinutes, 179_999, 'accepted');
+  await cycle(threeMinutes, 180_000, 'transient');
+  assert.deepEqual(attempts, [0, 180_000]);
+  assert.equal(store.state.records[0].nextAttemptAt, now + 360_000);
+  store = new WidgetPushStore(store.filePath, key);
+  await cycle(threeMinutes, 359_999, 'accepted');
+  await cycle(threeMinutes, 360_000, 'rate-limited');
+  assert.equal(store.state.records[0].nextAttemptAt, now + 660_000);
+  await put(store, payload(), now + 400_000);
+  await cycle(threeMinutes, 659_999, 'accepted');
+  await cycle(threeMinutes, 660_000, 'accepted');
+  assert.deepEqual(attempts, [0, 180_000, 360_000, 660_000]);
+});
+
+test('expiry cleanup and re-registration preserve an unacknowledged attempt floor', async t => {
+  const store = await fixture(t);
+  await put(store, payload(), now, { ...proof, expiresAt: new Date(now + 10_000).toISOString() });
+  assert.ok(await store.takeDue(now, 120_000));
+  const restarted = new WidgetPushStore(store.filePath, key);
+  await runWidgetPushWorkerCycle({ store: restarted, config: maintenanceConfig, clock: () => now + 10_000 });
+  assert.equal(restarted.state.records[0].state, 'expired');
+  assert.equal(restarted.state.records[0].encryptedToken, undefined);
+  await put(restarted, payload({ revision: 2 }), now + 11_000);
+  assert.equal(await restarted.takeDue(now + 119_999, 120_000), null);
+  assert.ok(await restarted.takeDue(now + 120_000, 120_000));
+});
+
 test('cycle deadline and backoff preserve floors; invalid token removes ciphertext', async t => {
   const store = await fixture(t); await put(store); await put(store, payload({ token: 'bb' }));
   let clock = now, elapsed = 0, calls = 0;
@@ -281,7 +333,7 @@ test('cycle deadline and backoff preserve floors; invalid token removes cipherte
   assert.equal(store.state.records.find(r => r.state === 'active').nextAttemptAt, clock + 240000);
   const late = await fixture(t); await put(late); let elapsedLate = 0, afterDeadline = 0;
   const take = late.takeDue.bind(late);
-  late.takeDue = async at => { const claim = await take(at); elapsedLate = 15001; return claim; };
+  late.takeDue = async (...args) => { const claim = await take(...args); elapsedLate = 15001; return claim; };
   await runWidgetPushWorkerCycle({ store: late, config: timedConfig, clock: () => now, monotonic: () => elapsedLate,
     pushImpl: async () => { afterDeadline++; return 'accepted'; } });
   assert.equal(afterDeadline, 0, 'slow persistence cannot admit APNs after the cycle deadline');
