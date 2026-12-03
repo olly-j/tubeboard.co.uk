@@ -736,18 +736,49 @@ anti-replay retention is not indefinite authority, and cleanup cannot execute
 while the service is stopped. Restart loads the same original clocks/floors;
 loading is not proof renewal. Privacy copy describes these actual limits.
 
-One new SerialWorker sends serial, nonoverlapping hints without TfL polling.
-It wakes every5seconds by default (configuration bounded1–60seconds), admits at
-most16 hints within a15-second cycle, and caps each APNs transport at the
-smaller of5seconds and remaining cycle budget. Due ordering uses original
-created/last-attempt times, so newly arriving routes do not starve older due
-routes. Durable admission before transport establishes a60-second floor per
-environment/token; renewal preserves this floor and backoff.429 backs off five
-minutes, transient failures two minutes increasing to at most one hour, and
-configuration errors at least ten minutes. Invalid tokens remove ciphertext and
-retain the revision fence. Stop aborts the sole in-flight request and clears
-timers. Publication/lease generation is checked after every relevant await;
-an obsolete completion cannot acknowledge, retire or back off a newer route.
+### Operating modes and rollback
+
+Keep `WIDGET_PUSH_WORKER_ENABLED=true` to accept widget registrations, renewals
+and deletions using the existing contract. This is the only mode that starts the
+widget worker when the existing encryption configuration is ready. Set
+`WIDGET_PUSH_TIMED_HINTS_ENABLED=true` to opt in to periodic WidgetKit hints.
+The default and the value in `fly.toml` are both `false`. The worker then runs
+local expiry maintenance six seconds after startup and every 60 seconds on its
+regular timer while the process is running. Expired leases lose their ciphertext
+and old revision records are pruned under the original retention clocks even
+when nobody calls the registration endpoint. WidgetKit's ordinary timeline
+reloads and Live Activity registration, pushes and cadence are independent.
+
+In `/healthz`, `widgetPushWorkerEnabled` retains its existing meaning that widget
+registration and worker configuration are enabled. The additive
+`widgetPushTimedHintsEnabled` field reports whether the same configuration also
+allows timed hints. Expect `true` and `false` respectively with registration
+and maintenance only. Both fields are `false` when the overall widget feature
+is disabled. In that mode the widget registration endpoint still returns HTTP
+503 and the process starts no widget worker.
+
+Apply or reverse the setting through the approved deployment process because
+the server reads it once at startup. For rollback, restore
+`WIDGET_PUSH_TIMED_HINTS_ENABLED=true` with the same reviewed code and persistent
+volume, then confirm both health fields are `true`. Re-enabling hints resumes
+still-valid leases with their original send floors and backoff. Expired leases
+need the usual verified renewal. Preserve the existing volume and notification
+credentials when changing this setting.
+
+When timed hints are enabled, the same serial worker makes no TfL requests. It
+wakes every five seconds by default, configurable from one to 60 seconds, admits
+at most 16 hints within a 15-second cycle, and caps each APNs transport at the
+smaller of five seconds and the remaining cycle budget. Original creation and
+last-attempt times determine due ordering. Durable admission sets a 60-second
+floor per environment and token. Renewal preserves that floor and backoff.
+HTTP 429 backs off five minutes. Transient failures start with a two-minute
+backoff and extend to one hour. Configuration errors back off for at least
+ten minutes. Invalid tokens lose ciphertext and retain the revision record.
+Stopping the worker aborts the sole in-flight request and clears timers.
+The worker checks the lease generation after each relevant await so a completion
+from an obsolete lease cannot acknowledge, retire or back off a newer route.
+A due lease can receive a hint even if widget data is unchanged. The worker
+does not compare content or detect content changes.
 
 Each payload is exactly `{"aps":{"content-changed":true}}`, with push type
 `widgets`, fixed containing-app topic

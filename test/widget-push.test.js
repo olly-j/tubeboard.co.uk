@@ -7,10 +7,13 @@ import test from 'node:test';
 import { SerialWorker } from '../server/worker-lifecycle.js';
 import { TransactionalJsonStore } from '../server/transactional-json-store.js';
 import { WIDGET_LIMITS, WIDGET_KINDS, WidgetPushStore, WidgetPushAdmission,
-  validateWidgetPushPayload, widgetStoreEnvironment, runWidgetPushWorkerCycle, pushWidgetHint } from '../server/widget-push.js';
+  loadWidgetPushConfig, validateWidgetPushPayload, widgetStoreEnvironment, runWidgetPushWorkerCycle, pushWidgetHint } from '../server/widget-push.js';
 
 const now = Date.parse('2026-10-19T12:00:00Z');
 const key = Buffer.alloc(32, 7);
+const widgetEnv = { WIDGET_PUSH_WORKER_ENABLED: 'true' };
+const timedConfig = loadWidgetPushConfig({ ...widgetEnv, WIDGET_PUSH_TIMED_HINTS_ENABLED: 'true' }, { encryptionKey: key });
+const maintenanceConfig = loadWidgetPushConfig(widgetEnv, { encryptionKey: key });
 const proof = { productID: 'uk.net.jeffers.tubeboard.premium.lifetime', expiresAt: null };
 const payload = (overrides = {}) => ({ schemaVersion: 1, token: 'ab'.repeat(32), environment: 'production',
   kinds: [WIDGET_KINDS[0]], revision: 1, transactionJWS: 'e30.eyJlbnZpcm9ubWVudCI6IlNhbmRib3gifQ.signature', ...overrides });
@@ -131,7 +134,7 @@ test('serial fair cycles bound count and send frequency across renewal and resta
   const savedFetch = globalThis.fetch; globalThis.fetch = async () => { fetching++; throw Error('No source requests'); };
   t.after(() => { globalThis.fetch = savedFetch; });
   for (let i = 1; i <= 5; i++) await put(store, payload({ token: i.toString(16).padStart(2, '0') }));
-  const cycle = () => runWidgetPushWorkerCycle({ store, config: {}, clock: () => clock, limits: { ...WIDGET_LIMITS, cycleCount: 2 },
+  const cycle = () => runWidgetPushWorkerCycle({ store, config: timedConfig, clock: () => clock, limits: { ...WIDGET_LIMITS, cycleCount: 2 },
     pushImpl: async r => { sent.push([r.key, clock]); clock += 2000; return 'accepted'; } });
   await cycle(); await put(store, payload({ token: 'ff' }), clock); await cycle(); await cycle();
   assert.equal(sent.length, 6); assert.equal(new Set(sent.map(v => v[0])).size, 6);
@@ -208,21 +211,78 @@ test('idle cycles perform no writes while real expiry cleanup commits once', asy
   } finally { fs.writeFile = original; }
 });
 
+test('unchanged widget lease sends zero hints by default and 60 hints in an opt-in hour', async t => {
+  for (const [name, config, expectedHints] of [['default', maintenanceConfig, 0], ['opt-in', timedConfig, 60]]) {
+    await t.test(name, async t => {
+      const store = await fixture(t);
+      await put(store, payload({ kinds: [...WIDGET_KINDS] }));
+      const initialState = store.state;
+      const sentAt = [];
+      const cycleOffsets = [6000];
+      for (let offset = config.intervalMs; offset < 3_600_000; offset += config.intervalMs) {
+        cycleOffsets.push(offset);
+      }
+      for (const offset of cycleOffsets.sort((left, right) => left - right)) {
+        await runWidgetPushWorkerCycle({ store, config, clock: () => now + offset,
+          pushImpl: async () => { sentAt.push(offset); return 'accepted'; } });
+      }
+      assert.equal(sentAt.length, expectedHints);
+      if (expectedHints === 0) assert.deepEqual(store.state, initialState);
+      else assert.ok(sentAt.slice(1).every((offset, index) => offset - sentAt[index] === 60_000));
+    });
+  }
+});
+
+test('maintenance-only cycles remove expired ciphertext and prune old fences without requests', async t => {
+  const store = await fixture(t);
+  await put(store);
+  const expiry = now + WIDGET_LIMITS.leaseMs;
+  const cycle = at => runWidgetPushWorkerCycle({ store, config: maintenanceConfig, clock: () => at,
+    pushImpl: async () => assert.fail('maintenance must never send APNs') });
+  const before = await fs.stat(store.filePath);
+  await cycle(expiry - 1);
+  assert.equal((await fs.stat(store.filePath)).ino, before.ino, 'an idle cycle does not rewrite the store');
+  assert.ok(store.state.records[0].encryptedToken);
+  await cycle(expiry);
+  const expired = JSON.parse(await fs.readFile(store.filePath, 'utf8')).records[0];
+  assert.equal(expired.state, 'expired');
+  assert.equal(expired.encryptedToken, undefined);
+  assert.equal(expired.retainUntil, expiry + WIDGET_LIMITS.retentionMs);
+  await cycle(expired.retainUntil);
+  assert.deepEqual(JSON.parse(await fs.readFile(store.filePath, 'utf8')).records, []);
+});
+
+test('re-enabling timed hints preserves the original lease and last-attempt floor', async t => {
+  let store = await fixture(t);
+  await put(store);
+  const sentAt = [];
+  const cycle = (config, at) => runWidgetPushWorkerCycle({ store, config, clock: () => at,
+    pushImpl: async () => { sentAt.push(at); return 'accepted'; } });
+  await cycle(timedConfig, now);
+  await cycle(maintenanceConfig, now + 30_000);
+  store = new WidgetPushStore(store.filePath, key);
+  await cycle(timedConfig, now + 59_999);
+  assert.deepEqual(sentAt, [now]);
+  await cycle(timedConfig, now + 60_000);
+  assert.deepEqual(sentAt, [now, now + 60_000]);
+  assert.equal(store.state.records[0].leaseExpiresAt, now + WIDGET_LIMITS.leaseMs);
+});
+
 test('cycle deadline and backoff preserve floors; invalid token removes ciphertext', async t => {
   const store = await fixture(t); await put(store); await put(store, payload({ token: 'bb' }));
   let clock = now, elapsed = 0, calls = 0;
-  await runWidgetPushWorkerCycle({ store, config: {}, clock: () => clock, monotonic: () => elapsed,
+  await runWidgetPushWorkerCycle({ store, config: timedConfig, clock: () => clock, monotonic: () => elapsed,
     pushImpl: async () => { calls++; elapsed += 15001; return 'rate-limited'; } });
   assert.equal(calls, 1);
   const rateLimited = store.state.records.find(r => r.failures === 1); assert.equal(rateLimited.nextAttemptAt, now + 300000);
-  await runWidgetPushWorkerCycle({ store, config: {}, clock: () => clock, pushImpl: async () => 'invalid-token' });
+  await runWidgetPushWorkerCycle({ store, config: timedConfig, clock: () => clock, pushImpl: async () => 'invalid-token' });
   const invalid = store.state.records.find(r => r.state === 'deleted'); assert.equal(invalid.encryptedToken, undefined);
-  clock += 300001; await runWidgetPushWorkerCycle({ store, config: {}, clock: () => clock, pushImpl: async () => 'transient' });
+  clock += 300001; await runWidgetPushWorkerCycle({ store, config: timedConfig, clock: () => clock, pushImpl: async () => 'transient' });
   assert.equal(store.state.records.find(r => r.state === 'active').nextAttemptAt, clock + 240000);
   const late = await fixture(t); await put(late); let elapsedLate = 0, afterDeadline = 0;
   const take = late.takeDue.bind(late);
   late.takeDue = async at => { const claim = await take(at); elapsedLate = 15001; return claim; };
-  await runWidgetPushWorkerCycle({ store: late, config: {}, clock: () => now, monotonic: () => elapsedLate,
+  await runWidgetPushWorkerCycle({ store: late, config: timedConfig, clock: () => now, monotonic: () => elapsedLate,
     pushImpl: async () => { afterDeadline++; return 'accepted'; } });
   assert.equal(afterDeadline, 0, 'slow persistence cannot admit APNs after the cycle deadline');
 });
@@ -231,7 +291,7 @@ test('stale send completions after deletion, renewal, expiry and stop cannot ack
   for (const change of ['delete', 'renew', 'expire', 'stop']) await t.test(change, async t => {
     const store = await fixture(t); await put(store); const gate = deferred(), entered = deferred(); let clock = now;
     const controller = new AbortController();
-    const cycle = runWidgetPushWorkerCycle({ store, config: {}, signal: controller.signal, clock: () => clock,
+    const cycle = runWidgetPushWorkerCycle({ store, config: timedConfig, signal: controller.signal, clock: () => clock,
       pushImpl: async () => { entered.resolve(); await gate.promise; return 'accepted'; } });
     await entered.promise;
     if (change === 'delete') await store.remove(payload({ revision: 2 }), clock);
@@ -246,7 +306,7 @@ test('stale send completions after deletion, renewal, expiry and stop cannot ack
 test('actual SerialWorker coalesces widget cycles and aborts its only in-flight transport at stop', async t => {
   const store = await fixture(t); await put(store); let active = 0, maximum = 0; const entered = deferred();
   const worker = new SerialWorker({ intervalMs: 60000, initialDelayMs: 60000,
-    run: signal => runWidgetPushWorkerCycle({ store, config: {}, signal, clock: () => now,
+    run: signal => runWidgetPushWorkerCycle({ store, config: timedConfig, signal, clock: () => now,
       pushImpl: async (r, token, config, { signal }) => { maximum = Math.max(maximum, ++active); entered.resolve();
         try { await new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })); }
         finally { active--; } } }) });
