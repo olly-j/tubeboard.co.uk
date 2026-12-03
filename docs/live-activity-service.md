@@ -742,7 +742,7 @@ Keep `WIDGET_PUSH_WORKER_ENABLED=true` to accept widget registrations, renewals
 and deletions using the existing contract. This is the only mode that starts the
 widget worker when the existing encryption configuration is ready. Set
 `WIDGET_PUSH_TIMED_HINTS_ENABLED=true` to opt in to periodic WidgetKit hints.
-The default and the value in `fly.toml` are both `false`. With timed hints off,
+Timed hints default to off when the setting is absent. With timed hints off,
 the worker runs local expiry maintenance six seconds after startup and every 60 seconds on its
 regular timer while the process is running. Expired leases lose their ciphertext
 and old revision records are pruned under the original retention clocks even
@@ -759,10 +759,10 @@ is disabled. In that mode the widget registration endpoint still returns HTTP
 
 With timed hints enabled, `WIDGET_PUSH_TIMED_HINT_INTERVAL_MS` selects a minimum
 admission interval of `60000` (legacy), `120000` or `180000` milliseconds. Local
-configuration without this variable keeps the legacy interval. The Fly
-configuration selects 120 seconds for a separately approved opt-in. An
-unsupported setting leaves registration and cleanup enabled and sends no timed
-hints. The effective interval is reported as `widgetPushTimedHintIntervalMs` in
+configuration without this variable keeps the legacy interval. The production
+Fly configuration explicitly enables the approved 120-second mode so subsequent
+normal deploys retain it. An unsupported setting leaves registration and
+cleanup enabled and sends no timed hints. The effective interval is reported as `widgetPushTimedHintIntervalMs` in
 `/healthz`, with `null` whenever timed hints cannot run.
 
 Apply or reverse these settings through the approved deployment process. The
