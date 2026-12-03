@@ -84,6 +84,7 @@ const disruptionAlertStore = new DisruptionAlertStore(
   disruptionAlertConfig.encryptionKey
 );
 const widgetPushConfig = loadWidgetPushConfig(process.env, disruptionAlertConfig);
+const widgetPushWorkerEnabled = widgetPushConfig.enabled && widgetPushConfig.encryptionKey?.length === 32;
 const widgetPushStore = new WidgetPushStore(path.resolve(projectRoot, widgetPushConfig.dataFile), widgetPushConfig.encryptionKey);
 const widgetPushAdmission = new WidgetPushAdmission();
 const disruptionAlertRateLimiter = new TokenRateLimiter({
@@ -164,7 +165,8 @@ const server = http.createServer(async (request, response) => {
         disruptionAlertContractVersion: DISRUPTION_ALERT_CONTRACT_VERSION,
         disruptionAlertWorkerEnabled: disruptionAlertConfig.workerEnabled,
         widgetPushContractVersion: WIDGET_PUSH_CONTRACT_VERSION,
-        widgetPushWorkerEnabled: widgetPushConfig.enabled && widgetPushConfig.encryptionKey?.length === 32,
+        widgetPushWorkerEnabled,
+        widgetPushTimedHintsEnabled: widgetPushWorkerEnabled && widgetPushConfig.timedHintsEnabled,
         timetablePublicationAdmissionConfigured: publicationAdmissionConfigured,
         timetablePublicationAdmissionReady: Boolean(admissionStore),
         timetableWindowResourcesReady: Boolean(await windowPackages) && (admissionStore?.windowResourcesReady ?? !publicationAdmissionConfigured),
@@ -379,10 +381,10 @@ if (disruptionAlertConfig.workerEnabled) {
   worker.start();
 }
 
-if (widgetPushConfig.enabled && widgetPushConfig.encryptionKey?.length === 32) {
+if (widgetPushWorkerEnabled) {
   const worker = new SerialWorker({ initialDelayMs: 6000, intervalMs: widgetPushConfig.intervalMs,
     run: signal => runWidgetPushWorkerCycle({ store: widgetPushStore, config: widgetPushConfig, signal }),
-    onError: () => console.error('Widget hint cycle unavailable') });
+    onError: () => console.error('Widget worker cycle unavailable') });
   notificationWorkers.push(worker); worker.start();
 }
 

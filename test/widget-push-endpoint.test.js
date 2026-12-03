@@ -6,7 +6,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import test from 'node:test';
-import { WIDGET_LIMITS, WidgetPushAdmission, WidgetPushStore, handleWidgetPushRegistration } from '../server/widget-push.js';
+import { WIDGET_LIMITS, WidgetPushAdmission, WidgetPushStore, handleWidgetPushRegistration, loadWidgetPushConfig } from '../server/widget-push.js';
 import { verifyPremiumTransaction } from '../server/disruption-alerts.js';
 
 const now = Date.parse('2026-10-19T12:00:00Z');
@@ -19,7 +19,10 @@ async function start(t, options = {}) {
   const store = new WidgetPushStore(path.join(dir, 'widget-push.json'), Buffer.alloc(32, 7));
   const admission = new WidgetPushAdmission({ limits, now: () => now });
   const verification = { bundleId: 'OllyJ.My-Train-Times' };
-  const config = { enabled: true, encryptionKey: Buffer.alloc(32, 7), verification };
+  const config = loadWidgetPushConfig({ WIDGET_PUSH_WORKER_ENABLED: 'true' }, {
+    ...verification, encryptionKey: Buffer.alloc(32, 7)
+  });
+  assert.equal(config.timedHintsEnabled, false);
   const observed = [];
   const verify = options.verify || (async (jws, environment, config, at) => {
     observed.push({ environment, bundleId: config.bundleId });
@@ -39,7 +42,7 @@ async function start(t, options = {}) {
   return { store, admission, observed, send, origin };
 }
 
-test('real HTTP handler verifies sandbox purchase for production APNs, renews same revision and acknowledges exact schema', async t => {
+test('with timed hints off the HTTP handler registers, renews and deletes using the exact schema', async t => {
   const f = await start(t);
   const first = await f.send(payload()); assert.equal(first.status, 200);
   assert.deepEqual(await first.json(), { schemaVersion: 1, revision: 1, expiresAt: new Date(now + 86400000).toISOString() });
@@ -100,12 +103,12 @@ test('slow unfinished body is terminated and releases the bounded handler admiss
   assert.equal(f.admission.handlers, 0); assert.equal(f.observed.length, 0);
 });
 
-test('actual index route stays optional and disabled without touching any store or old public endpoint', { timeout: 15000 }, async t => {
+async function startService(t, widgetEnv = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tb-widget-index-'));
   const child = spawn(process.execPath, ['server/index.js'], { cwd: new URL('..', import.meta.url),
     env: { PATH: process.env.PATH, PORT: '0', LIVE_ACTIVITY_WORKER_ENABLED: 'false', DISRUPTION_ALERT_WORKER_ENABLED: 'false',
       TUBEBOARD_STATUS_MONITOR_ENABLED: 'false', LIVE_ACTIVITY_DATA_FILE: path.join(dir, 'live.json'),
-      DISRUPTION_ALERT_DATA_FILE: path.join(dir, 'alerts.json'), WIDGET_PUSH_DATA_FILE: path.join(dir, 'widget.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+      DISRUPTION_ALERT_DATA_FILE: path.join(dir, 'alerts.json'), WIDGET_PUSH_DATA_FILE: path.join(dir, 'widget.json'), ...widgetEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(async () => { if (child.exitCode === null) { const done = once(child, 'exit'); child.kill('SIGTERM'); await done; }
     await fs.rm(dir, { recursive: true, force: true }); });
   const origin = await new Promise((resolve, reject) => {
@@ -113,6 +116,14 @@ test('actual index route stays optional and disabled without touching any store 
     child.once('error', reject); child.stdout.on('data', bytes => { output = (output + bytes).slice(-4096);
       const match = /http:\/\/localhost:\d+/.exec(output); if (match) { clearTimeout(timer); resolve(match[0]); } });
   });
+  return { dir, origin };
+}
+
+test('actual index route stays optional and disabled without touching any store or old public endpoint', { timeout: 15000 }, async t => {
+  const { dir, origin } = await startService(t, { WIDGET_PUSH_TIMED_HINTS_ENABLED: 'true' });
+  const health = await (await fetch(origin + '/healthz')).json();
+  assert.equal(health.widgetPushWorkerEnabled, false);
+  assert.equal(health.widgetPushTimedHintsEnabled, false);
   const response = await fetch(origin + '/api/widgets/token', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()) });
   assert.equal(response.status, 503); assert.deepEqual(await response.json(), { error: 'unavailable' });
   for (const p of ['/healthz', '/privacy', '/support', '/contracts/widget-push-registration-v1.schema.json']) assert.equal((await fetch(origin + p)).status, 200, p);
@@ -120,4 +131,21 @@ test('actual index route stays optional and disabled without touching any store 
   assert.equal((await fetch(origin + '/server/widget-push.js')).status, 404);
   const badHost = await new Promise((resolve, reject) => { const request = http.get(origin + '/api/widgets/token', { headers: { Host: 'untrusted.example' } }, response => { response.resume(); resolve(response.statusCode); }); request.once('error', reject); });
   assert.equal(badHost, 400); assert.deepEqual(await fs.readdir(dir), []);
+});
+
+
+test('health distinguishes registration and cleanup from timed hint opt-in', { timeout: 15000 }, async t => {
+  for (const timedHintsEnabled of [false, true]) {
+    await t.test(timedHintsEnabled ? 'timed hints opt-in' : 'registration and cleanup only', async t => {
+      const { origin } = await startService(t, {
+        WIDGET_PUSH_WORKER_ENABLED: 'true',
+        DISRUPTION_ALERT_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+        ...(timedHintsEnabled ? { WIDGET_PUSH_TIMED_HINTS_ENABLED: 'true' } : {})
+      });
+      const health = await (await fetch(origin + '/healthz')).json();
+      assert.equal(health.widgetPushContractVersion, 1);
+      assert.equal(health.widgetPushWorkerEnabled, true);
+      assert.equal(health.widgetPushTimedHintsEnabled, timedHintsEnabled);
+    });
+  }
 });
