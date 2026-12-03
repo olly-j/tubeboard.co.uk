@@ -106,15 +106,25 @@ test('slow unfinished body is terminated and releases the bounded handler admiss
 async function startService(t, widgetEnv = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tb-widget-index-'));
   const child = spawn(process.execPath, ['server/index.js'], { cwd: new URL('..', import.meta.url),
-    env: { PATH: process.env.PATH, PORT: '0', LIVE_ACTIVITY_WORKER_ENABLED: 'false', DISRUPTION_ALERT_WORKER_ENABLED: 'false',
+    env: { PATH: process.env.PATH, TMPDIR: dir, TMP: dir, TEMP: dir, PORT: '0',
+      LIVE_ACTIVITY_WORKER_ENABLED: 'false', DISRUPTION_ALERT_WORKER_ENABLED: 'false',
       TUBEBOARD_STATUS_MONITOR_ENABLED: 'false', LIVE_ACTIVITY_DATA_FILE: path.join(dir, 'live.json'),
       DISRUPTION_ALERT_DATA_FILE: path.join(dir, 'alerts.json'), WIDGET_PUSH_DATA_FILE: path.join(dir, 'widget.json'), ...widgetEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(async () => { if (child.exitCode === null) { const done = once(child, 'exit'); child.kill('SIGTERM'); await done; }
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) { const done = once(child, 'exit'); child.kill('SIGTERM'); await done; }
     await fs.rm(dir, { recursive: true, force: true }); });
   const origin = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error('Local listen timeout')), 5000); let output = '';
-    child.once('error', reject); child.stdout.on('data', bytes => { output = (output + bytes).slice(-4096);
-      const match = /http:\/\/localhost:\d+/.exec(output); if (match) { clearTimeout(timer); resolve(match[0]); } });
+    let output = '';
+    const timer = setTimeout(() => reject(new Error('Local listen timeout')), 10_000);
+    child.once('error', error => { clearTimeout(timer); reject(error); });
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      reject(new Error(`Local service exited before listening (${code ?? signal})`));
+    });
+    child.stdout.on('data', bytes => {
+      output = (output + bytes).slice(-4096);
+      const match = /http:\/\/localhost:\d+/.exec(output);
+      if (match) { clearTimeout(timer); resolve(match[0]); }
+    });
   });
   return { dir, origin };
 }
@@ -124,6 +134,7 @@ test('actual index route stays optional and disabled without touching any store 
   const health = await (await fetch(origin + '/healthz')).json();
   assert.equal(health.widgetPushWorkerEnabled, false);
   assert.equal(health.widgetPushTimedHintsEnabled, false);
+  assert.equal(health.widgetPushTimedHintIntervalMs, null);
   const response = await fetch(origin + '/api/widgets/token', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()) });
   assert.equal(response.status, 503); assert.deepEqual(await response.json(), { error: 'unavailable' });
   for (const p of ['/healthz', '/privacy', '/support', '/contracts/widget-push-registration-v1.schema.json']) assert.equal((await fetch(origin + p)).status, 200, p);
@@ -134,18 +145,24 @@ test('actual index route stays optional and disabled without touching any store 
 });
 
 
-test('health distinguishes registration and cleanup from timed hint opt-in', { timeout: 15000 }, async t => {
-  for (const timedHintsEnabled of [false, true]) {
-    await t.test(timedHintsEnabled ? 'timed hints opt-in' : 'registration and cleanup only', async t => {
+test('health distinguishes registration and cleanup from timed hint opt-in', { timeout: 40_000 }, async t => {
+  for (const [name, requested, configuredInterval, effectiveInterval] of [
+    ['maintenance only', false, '120000', null],
+    ['two-minute safety net', true, '120000', 120_000],
+    ['invalid floor leaves maintenance enabled', true, '60001', null],
+  ]) {
+    await t.test(name, async t => {
       const { origin } = await startService(t, {
         WIDGET_PUSH_WORKER_ENABLED: 'true',
         DISRUPTION_ALERT_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
-        ...(timedHintsEnabled ? { WIDGET_PUSH_TIMED_HINTS_ENABLED: 'true' } : {})
+        ...(requested ? { WIDGET_PUSH_TIMED_HINTS_ENABLED: 'true' } : {}),
+        WIDGET_PUSH_TIMED_HINT_INTERVAL_MS: configuredInterval,
       });
       const health = await (await fetch(origin + '/healthz')).json();
       assert.equal(health.widgetPushContractVersion, 1);
       assert.equal(health.widgetPushWorkerEnabled, true);
-      assert.equal(health.widgetPushTimedHintsEnabled, timedHintsEnabled);
+      assert.equal(health.widgetPushTimedHintsEnabled, effectiveInterval !== null);
+      assert.equal(health.widgetPushTimedHintIntervalMs, effectiveInterval);
     });
   }
 });

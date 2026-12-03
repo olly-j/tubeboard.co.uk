@@ -23,10 +23,13 @@ const unknownQuota = limits => Math.min(limits.unknownDeletes ?? WIDGET_LIMITS.u
 
 export function loadWidgetPushConfig(env = process.env, alertConfig) {
   const enabled = env.WIDGET_PUSH_WORKER_ENABLED === 'true';
-  const timedHintsEnabled = enabled && env.WIDGET_PUSH_TIMED_HINTS_ENABLED === 'true';
+  const requestedHintInterval = env.WIDGET_PUSH_TIMED_HINT_INTERVAL_MS ?? String(WIDGET_LIMITS.floorMs);
+  const supportedHintInterval = ['60000', '120000', '180000'].includes(requestedHintInterval);
+  const timedHintsEnabled = enabled && env.WIDGET_PUSH_TIMED_HINTS_ENABLED === 'true' && supportedHintInterval;
+  const timedHintIntervalMs = timedHintsEnabled ? Number(requestedHintInterval) : null;
   const interval = Number(env.WIDGET_PUSH_WORKER_INTERVAL_MS || 5000);
   const hintIntervalMs = Number.isInteger(interval) && interval >= 1000 && interval <= 60000 ? interval : 5000;
-  return { enabled, timedHintsEnabled, intervalMs: timedHintsEnabled ? hintIntervalMs : 60_000,
+  return { enabled, timedHintsEnabled, timedHintIntervalMs, intervalMs: timedHintsEnabled ? hintIntervalMs : 60_000,
     dataFile: env.WIDGET_PUSH_DATA_FILE || path.join('data', 'widget-push.json'),
     encryptionKey: alertConfig.encryptionKey, verification: alertConfig, apns: alertConfig.apns };
 }
@@ -212,13 +215,16 @@ export class WidgetPushStore extends TransactionalJsonStore {
     await this.transaction(state => ({ changed: clean(state, now) }));
   }
 
-  async takeDue(now) {
+  async takeDue(now, minimumIntervalMs = WIDGET_LIMITS.floorMs) {
     return this.transaction(state => {
       const changed = clean(state, now);
-      const r = state.records.filter(r => current(r, now) && r.nextAttemptAt <= now)
+      // Older records may still hold a shorter admission floor. The last
+      // durable attempt also gates eligibility after a restart or mode change.
+      const r = state.records.filter(r => current(r, now) && r.nextAttemptAt <= now
+        && (r.lastAttemptAt === 0 || r.lastAttemptAt + minimumIntervalMs <= now))
         .sort((a, b) => (a.lastAttemptAt || a.createdAt) - (b.lastAttemptAt || b.createdAt) || a.key.localeCompare(b.key))[0];
       if (!r) return { changed, value: null };
-      r.lastAttemptAt = now; r.nextAttemptAt = now + WIDGET_LIMITS.floorMs;
+      r.lastAttemptAt = now; r.nextAttemptAt = now + minimumIntervalMs;
       r.claim = crypto.randomUUID(); return { value: r };
     });
   }
@@ -276,7 +282,7 @@ export async function runWidgetPushWorkerCycle({ store, config, signal, pushImpl
   try {
     for (let i = 0; i < limits.cycleCount; i++) {
       ownedSignal.throwIfAborted(); if (monotonic() >= end) break;
-      const claim = await store.takeDue(clock()); if (!claim) break;
+      const claim = await store.takeDue(clock(), config.timedHintIntervalMs); if (!claim) break;
       let result = 'cancelled';
       try {
         ownedSignal.throwIfAborted();
