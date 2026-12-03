@@ -22,9 +22,11 @@ const current = (r, now) => r?.state === 'active' && r.leaseExpiresAt > now;
 const unknownQuota = limits => Math.min(limits.unknownDeletes ?? WIDGET_LIMITS.unknownDeletes, Math.max(0, limits.routes - 1));
 
 export function loadWidgetPushConfig(env = process.env, alertConfig) {
+  const enabled = env.WIDGET_PUSH_WORKER_ENABLED === 'true';
+  const timedHintsEnabled = enabled && env.WIDGET_PUSH_TIMED_HINTS_ENABLED === 'true';
   const interval = Number(env.WIDGET_PUSH_WORKER_INTERVAL_MS || 5000);
-  return { enabled: env.WIDGET_PUSH_WORKER_ENABLED === 'true',
-    intervalMs: Number.isInteger(interval) && interval >= 1000 && interval <= 60000 ? interval : 5000,
+  const hintIntervalMs = Number.isInteger(interval) && interval >= 1000 && interval <= 60000 ? interval : 5000;
+  return { enabled, timedHintsEnabled, intervalMs: timedHintsEnabled ? hintIntervalMs : 60_000,
     dataFile: env.WIDGET_PUSH_DATA_FILE || path.join('data', 'widget-push.json'),
     encryptionKey: alertConfig.encryptionKey, verification: alertConfig, apns: alertConfig.apns };
 }
@@ -206,6 +208,10 @@ export class WidgetPushStore extends TransactionalJsonStore {
       return { value: { schemaVersion: 1, revision: payload.revision, deleted: true } };
     });
   }
+  async expire(now) {
+    await this.transaction(state => ({ changed: clean(state, now) }));
+  }
+
   async takeDue(now) {
     return this.transaction(state => {
       const changed = clean(state, now);
@@ -258,6 +264,11 @@ export async function pushWidgetHint(record, token, config, { signal, timeoutMs,
 
 export async function runWidgetPushWorkerCycle({ store, config, signal, pushImpl = pushWidgetHint, clock = Date.now,
   monotonic = () => performance.now(), limits = WIDGET_LIMITS }) {
+  signal?.throwIfAborted();
+  if (!config.timedHintsEnabled) {
+    await store.expire(clock());
+    return;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(fail(503, 'cycle-timeout')), limits.cycleMs); timer.unref?.();
   const ownedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
