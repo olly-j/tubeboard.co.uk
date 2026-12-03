@@ -167,6 +167,7 @@ const server = http.createServer(async (request, response) => {
         widgetPushContractVersion: WIDGET_PUSH_CONTRACT_VERSION,
         widgetPushWorkerEnabled,
         widgetPushTimedHintsEnabled: widgetPushWorkerEnabled && widgetPushConfig.timedHintsEnabled,
+        widgetPushTimedHintIntervalMs: widgetPushWorkerEnabled ? widgetPushConfig.timedHintIntervalMs : null,
         timetablePublicationAdmissionConfigured: publicationAdmissionConfigured,
         timetablePublicationAdmissionReady: Boolean(admissionStore),
         timetableWindowResourcesReady: Boolean(await windowPackages) && (admissionStore?.windowResourcesReady ?? !publicationAdmissionConfigured),
