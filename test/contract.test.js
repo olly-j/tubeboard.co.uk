@@ -29,7 +29,7 @@ const aasaPath = new URL('../.well-known/apple-app-site-association', import.met
 const styleSheetPath = new URL('../styles-20260820.css', import.meta.url);
 const appStoreURL = 'https://apps.apple.com/gb/app/tubeboard-live-departures/id6779771046';
 const homepageProductAssets = [
-  'follow-train-1-2-6-20261127000202',
+  'follow-train-jubilee-1-2-7-20261205',
   'live-board-leyton-1-2-6-20261127000202',
   'by-destination-v1-2-20260905103957',
   'add-station-1-2-6-20261117225101',

@@ -154,5 +154,22 @@
     "webpSHA256": "9d9487e2dcee3e00c2c04b9c809e09dcbaa271f706c3cfc80496ad9aac1a598b",
     "normalizedDecodedPixelSHA256": "a27635ce1e3d89874048e06017ee4908bd4a49abf249efac2fa4cd4d0545c9a1",
     "capture": "Follow a Train shows train 021 at Liverpool Street, heading towards Epping, with countdowns for the stops ahead. Native iPhone 15 Pro simulator with controlled data."
+  },
+  "jubileeFollowCapture": {
+    "stem": "follow-train-jubilee-1-2-7-20261205",
+    "version": "1.2.7",
+    "sourceCommit": "32b1153af65c724282e9cf16dd3222429d317480",
+    "matchingFamilyAppSourceCommit": "0f2370cce86c8d4db0f7d68dcc599fd0bab0b7fa",
+    "sourceWithinTubeBoardStatusEvidence": "2026-12-05/settings-guide-127/store-materials-draft/manual-follow-native/iphone-dynamic-island-medium/06-native-scroll.png",
+    "provenanceReceiptWithinTubeBoardStatusEvidence": "2026-12-05/settings-guide-127/store-materials-draft/iphone-dynamic-island-medium.json",
+    "size": [
+      1206,
+      2622
+    ],
+    "pngSHA256": "e8e77eb3b1ce51a57bcc07887a13a551212a613c95238cc0ca495ea9aa182794",
+    "webpSHA256": "db9905f315edec9c33de30e207b2b552fef6819e3e20cec717c8374045755ff0",
+    "normalizedDecodedRGBSHA256": "1ff723a1a3250ae2ff5d06cd513312fa1c89c6785f3efc87e529615f9417efd5",
+    "providerResponseSHA256": "2841e74db7c2ef9d5a230a396315ea0fb7f74a3a5d30d88709dc345d258ff869",
+    "capture": "Full native iPhone 16 Pro simulator frame on iOS 18.6 after scrolling the app. Jubilee train 345 towards Stratford, with the reported position between London Bridge and Bermondsey and the next three stop countdowns. The Debug replay uses a recorded public TfL response from 5 December 2026 and retains its relative times. The PNG is byte-for-byte native and the WebP is lossless."
   }
 }
