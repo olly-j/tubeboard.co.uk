@@ -45,6 +45,7 @@ required=(
   train-v1.html
   train-20260830-v2.css
   train-20260830-v2.js
+  train-20261215-v3.js
 )
 
 for path in "${required[@]}"; do
