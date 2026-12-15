@@ -179,6 +179,22 @@ const server = http.createServer(async (request, response) => {
     const url = new URL(requestTarget, `http://${requestHost || 'localhost'}`);
 
     if (requestHost === 'www.tubeboard.co.uk') {
+      // Keep the recipient on a different origin until they tap the app link.
+      // Do not expose API endpoints or accept a journey in the query string.
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        if (requestTarget === '/train/share') {
+          await serveStaticFile('/train/v1', request, response);
+          return;
+        }
+        if (trainShareAssets.has(requestTarget)) {
+          await serveStaticFile(requestTarget, request, response);
+          return;
+        }
+      }
+      if (url.pathname === '/train/share') {
+        sendText(response, 400, 'Invalid shared train request');
+        return;
+      }
       sendRedirect(response, `https://tubeboard.co.uk${url.pathname}${url.search}`, 308);
       return;
     }
@@ -536,6 +552,14 @@ async function readJsonBody(request) {
   }
 }
 
+const trainShareAssets = new Set([
+  '/train-20261215-v3.js',
+  '/train-20260830-v2.css',
+  '/assets/fonts/london-underground-regular.ttf',
+  '/assets/tubeboard-icon-v3-32.png',
+  '/assets/tubeboard-icon-v3-180.png'
+]);
+
 async function serveStaticFile(urlPathname, request, response) {
   const cleanPath = decodeURIComponent(urlPathname.split('?')[0]);
   const relativePath = getStaticRelativePath(cleanPath);
@@ -630,6 +654,7 @@ function getStaticRelativePath(cleanPath) {
     '/site-20260724.js',
     '/train-20260830-v2.css',
     '/train-20260830-v2.js',
+    '/train-20261215-v3.js',
     '/contracts/live-activity-registration-v1.schema.json',
     '/contracts/live-activity-registration-v2.schema.json',
     '/contracts/disruption-alert-registration-v1.schema.json',

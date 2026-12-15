@@ -11,8 +11,9 @@ import { LIVE_ACTIVITY_CONTRACT_VERSION } from '../server/version.js';
 import {
   appStoreFallbackPresentation,
   decodeTrainSelection,
+  originalTrainLink,
   renderTrainFallback
-} from '../train-20260830-v2.js';
+} from '../train-20261215-v3.js';
 
 const schemaPath = new URL('../contracts/live-activity-registration-v1.schema.json', import.meta.url);
 const fixturePath = new URL('../contracts/fixtures/live-activity-registration-v1.json', import.meta.url);
@@ -24,7 +25,7 @@ const homePagePath = new URL('../index.html', import.meta.url);
 const privacyPagePath = new URL('../privacy.html', import.meta.url);
 const supportPagePath = new URL('../support.html', import.meta.url);
 const trainPagePath = new URL('../train-v1.html', import.meta.url);
-const trainScriptPath = new URL('../train-20260830-v2.js', import.meta.url);
+const trainScriptPath = new URL('../train-20261215-v3.js', import.meta.url);
 const aasaPath = new URL('../.well-known/apple-app-site-association', import.meta.url);
 const styleSheetPath = new URL('../styles-20260820.css', import.meta.url);
 const appStoreURL = 'https://apps.apple.com/gb/app/tubeboard-live-departures/id6779771046';
@@ -196,6 +197,7 @@ test('Follow a Train universal-link surface is app-associated, private by constr
   assert.match(html, new RegExp(appStoreURL.replaceAll('.', '\\.')));
   assert.match(html, /id="train-app-store-link"[^>]*hidden/);
   assert.match(html, /shared live view opens in TubeBoard on iPhone or iPad/i);
+  assert.ok(html.includes('src="/train-20261215-v3.js"'));
   assert.match(script, /iPhone\|iPad/i);
   assert.match(script, /maxTouchPoints/);
   assert.match(script, /Browser tracking is not available yet/);
@@ -290,6 +292,41 @@ test('Follow a Train fallback validates the public payload deterministically and
     expiresAtSeconds: nowSeconds + 600
   };
   const encoded = Buffer.from(JSON.stringify(selection)).toString('base64url');
+
+  for (const payload of [selection, { ...selection, version: 2, journeyAnchorStationID: selection.sourceStationID }]) {
+    const legacy = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const grouped = legacy.match(/.{1,128}/g).join('.');
+    assert.ok(grouped.includes('.'));
+    const page = 'https://www.tubeboard.co.uk/train/share#' + grouped;
+    assert.equal(originalTrainLink(page, nowSeconds).url, 'https://tubeboard.co.uk/train/v1#' + legacy);
+    for (const [path, fragment, valid] of [
+      ['/train/share', grouped, true], ['/train/v1', legacy, true],
+      ['/train/share', legacy, false], ['/train/v1', grouped, false]
+    ]) {
+      const { documentLike, elements } = trainFallbackDocument();
+      renderTrainFallback(documentLike, { pathname: path, hash: '#' + fragment }, {}, nowSeconds);
+      assert.match(elements.status.textContent, valid ? /Victoria/ : /cannot be opened/);
+    }
+    for (const bad of [page.replace('www.', ''), page.replace('https:', 'http:'),
+      page.replace('www.', 'user@www.'), page.replace('/share#', '/share?q=#'),
+      page.replace('www.', 'other.'), page + '.', page.replace(grouped, legacy)]) {
+      assert.equal(originalTrainLink(bad, nowSeconds), null);
+    }
+    assert.equal(originalTrainLink(page, nowSeconds + 600), null);
+    const withChanges = changes => 'https://www.tubeboard.co.uk/train/share#'
+      + Buffer.from(JSON.stringify({ ...payload, ...changes })).toString('base64url').match(/.{1,128}/g).join('.');
+    for (const lineID of ['elizabeth', 'liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush', 'dlr']) {
+      assert.equal(originalTrainLink(withChanges({ lineID }), nowSeconds), null);
+    }
+    assert.equal(originalTrainLink(withChanges({issuedAtSeconds: nowSeconds + 301}), nowSeconds), null);
+    assert.ok(originalTrainLink(withChanges({issuedAtSeconds: nowSeconds + 300}), nowSeconds));
+    assert.deepEqual(decodeTrainSelection(grouped, nowSeconds), decodeTrainSelection(legacy, nowSeconds));
+    assert.equal(decodeTrainSelection(grouped, nowSeconds + 600).state, 'expired');
+    for (const damaged of ['.' + grouped, grouped + '.', grouped.replace('.', '..'), grouped + '=',
+      legacy.slice(0, 3) + '.' + legacy.slice(3), grouped.split('.')[0]]) {
+      assert.equal(decodeTrainSelection(damaged, nowSeconds).state, 'invalid');
+    }
+  }
 
   assert.deepEqual(decodeTrainSelection(encoded, nowSeconds), {
     state: 'valid',
