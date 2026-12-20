@@ -31,15 +31,19 @@ The service listens on `http://localhost:4173` locally by default. On Fly.io, `f
 - `GET /status`
 - `GET /api/status/v1`
 - `GET /api/status/v2`
-- `GET /train/v1#<public-selection>`
-- `GET /.well-known/apple-app-site-association`
+- `GET /train/v1#<public-selection>` on tubeboard.co.uk
+- `GET /train/share#<grouped-selection>` on www.tubeboard.co.uk
+- `GET` and `HEAD` at `/.well-known/apple-app-site-association` on both hosts
 
-The TB-077 train-sharing fallback is a static, no-sign-in page. Its versioned
-public selection is carried only in the URL fragment and is parsed locally by
-the page; the server receives only `/train/v1`. The page makes no API request,
-stores no journey history, exposes no entitlement or identity, and fails
-closed for malformed, unsupported or expired input. The AASA file associates
-only `/train/v1` with `5B8YD7QXWZ.OllyJ.My-Train-Times`.
+Both sharing links have a static browser fallback. The fragment stays in the
+browser. The page validates the public selection locally, makes no API calls,
+stores no journey history and rejects malformed, unsupported or expired input.
+For `5B8YD7QXWZ.OllyJ.My-Train-Times`, the bare host advertises only `/train/v1`
+and www advertises only `/train/share`. Keep the www association response
+ahead of the general redirect. Verify both origins and Apple's CDN before
+testing installed cold and warm opens with a build signed for both hosts.
+1.3 and older builds with only the bare domain still use the web fallback
+for www links.
 
 The token endpoint stores records in `data/live-activities.json` locally and
 `/data/live-activities.json` on Fly.io. Push tokens are never returned by the
