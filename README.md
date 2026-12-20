@@ -64,12 +64,11 @@ contract v1's Underground-only scope; contract v2 adds the six Overground IDs.
 The production monitor is disabled by default outside Fly configuration so a
 local development server never creates recurring TfL traffic unexpectedly.
 
-TB-077 sharing uses `GET /train/v1#<public-selection>` as the uninstalled-app
-fallback and `GET /.well-known/apple-app-site-association` for the exact app
-association. The bounded selection stays in the URL fragment, so it is never
-sent in the HTTP request. The page validates it locally, displays only its line
-and expiry state, and offers the live App Store listing; it stores no journey,
-device, account, purchase or recipient data.
+TB-077 sharing supports grouped links on `www.tubeboard.co.uk/train/share` and
+legacy links on `tubeboard.co.uk/train/v1`. Each host serves its own exact path
+at `/.well-known/apple-app-site-association`. Keep both files available directly
+over HTTPS and check the Apple CDN separately. Browser fallback validates the
+selection locally. Keep it in the fragment, outside all server requests.
 
 A fixed optional `GET /api/primary-arrivals/v1/central/940GZZLUWOF` source proxy is prepared for the UF269 correction (central app Issue618/TB150). It remains disabled unless explicitly configured and privately provisioned. It preserves bounded original XML/HTTP/request/receipt evidence for the client decoder; HTTP200 is not a semantic train-count or freshness assertion. Existing Unified, rail, registration and APNs paths remain unchanged. See the new provider section in `docs/live-activity-service.md`.
 

@@ -182,6 +182,18 @@ const server = http.createServer(async (request, response) => {
       // Keep the recipient on a different origin until they tap the app link.
       // Do not expose API endpoints or accept a journey in the query string.
       if (request.method === 'GET' || request.method === 'HEAD') {
+        // Only the grouped, fragment-only Messages route belongs to the www host.
+        if (requestTarget === '/.well-known/apple-app-site-association') {
+          sendJson(response, 200, {
+            applinks: {
+              details: [{
+                appIDs: ['5B8YD7QXWZ.OllyJ.My-Train-Times'],
+                components: [{ '/': '/train/share' }]
+              }]
+            }
+          }, 'public, max-age=300', request.method === 'HEAD');
+          return;
+        }
         if (requestTarget === '/train/share') {
           await serveStaticFile('/train/v1', request, response);
           return;
