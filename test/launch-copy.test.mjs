@@ -61,6 +61,10 @@ test('free/Premium comparison separates free network coverage from paid added su
   const rows = new Map([...home.matchAll(/<tr><th scope="row">([^<]+)<\/th><td>([^<]+)<\/td><td>([^<]+)<\/td><\/tr>/g)]
     .map((row) => [row[1], [row[2], row[3]]]));
   assert.deepEqual(rows.get('London Overground departures'), ['Included', 'Included']);
+  assert.deepEqual(rows.get('DLR departures'), ['Included', 'Included']);
+  assert.deepEqual(rows.get('Open Station in Shortcuts'), ['Included', 'Included']);
+  assert.deepEqual(rows.get('Station Trains in Shortcuts'), ['Your favourite', 'Any supported station']);
+  assert.deepEqual(rows.get('Nearby'), ['Five uses', 'Unlimited']);
   assert.deepEqual(rows.get('Follow a Train'), ['Not included', 'Included']);
   assert.deepEqual(rows.get('Next departures and By destination layouts'), ['Not included', 'Included']);
   assert.deepEqual(rows.get('Apple Watch app and widgets'), ['Not included', 'Included']);
@@ -84,10 +88,10 @@ test('homepage and support agree on line coverage and current Premium continuity
 test('support distinguishes route context, live proof, onward workings and browser limitations', () => {
   assert.match(support, /Route context and live train information are separate/);
   assert.match(support, /without a countdown is not a promise/);
-  assert.match(support, /Reliable onward destinations remain a separate data limitation/);
+  assert.match(support, /A train arriving at the platform does not tell us where it goes next/);
   assert.match(support, /Browser live tracking is not available/);
   assert.match(support, /reopen the original link/);
-  assert.match(support, /not your precise location, saved stations, account or purchase details/);
+  assert.match(support, /Your precise location, saved stations, account and purchase details stay private/);
   assert.match(support, /Turning the feature off requests server deletion; an offline request is retried/);
   assert.doesNotMatch(support, /never misses|guaranteed|track every train/i);
 });
@@ -99,8 +103,8 @@ test('social preview copy and current-source assets match across cards', () => {
   const twitterDescription = home.match(/name="twitter:description" content="([^"]+)"/)?.[1];
   assert.equal(ogTitle, twitterTitle);
   assert.equal(ogDescription, twitterDescription);
-  assert.match(ogTitle, /1\.2/);
+  assert.match(ogTitle, /1\.3/);
   assert.match(home, /TB-088 release gate/);
-  assert.match(home, /tubeboard-og-v1-2-20260905103957\.png/);
+  assert.match(home, /tubeboard-og-v1-3-20261216113658\.png/);
   assert.doesNotMatch(home, /v1-1-20260825/);
 });
