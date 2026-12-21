@@ -116,7 +116,7 @@ test('public home page links to the live App Store listing without launch placeh
   assert.equal(mobileApplication.downloadUrl, appStoreURL);
 });
 
-test('staged v1.2 website preserves compatibility and asset provenance', async () => {
+test('1.3 website retains existing compatibility and historic asset provenance', async () => {
   const html = await fs.readFile(homePagePath, 'utf8');
   const structuredDataText = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
   const structuredData = JSON.parse(structuredDataText);
@@ -134,7 +134,7 @@ test('staged v1.2 website preserves compatibility and asset provenance', async (
   assert.doesNotMatch(html, /refresh (?:their|its) Tube data throughout the day/i);
   assert.doesNotMatch(html, /Apple TV|tvOS/i);
   assert.doesNotMatch(html, /assets\/product\/(?:live-board|station-picker|detailed-board|time-to-leave)-20260723/i);
-  assert.match(html, /assets\/tubeboard-og-v1-2-20260905103957\.png/);
+  assert.match(html, /assets\/product\/tubeboard-og-v1-3-20261216113658\.png/);
   assert.doesNotMatch(html, /assets\/product\/elizabeth-line-v1-1/i);
   assert.match(mobileApplication.operatingSystem, /watchOS 11\.5 or later/);
   assert.match(mobileApplication.operatingSystem, /visionOS 26\.0 or later/);
@@ -145,15 +145,34 @@ test('staged v1.2 website preserves compatibility and asset provenance', async (
   assert.match(html, /Next departures within each direction/);
 
   for (const asset of v12ProductAssets) {
+    await fs.access(new URL(`../assets/product/${asset}.png`, import.meta.url));
+    await fs.access(new URL(`../assets/product/${asset}.webp`, import.meta.url));
+  }
+  const currentProductAssets = ["live-board-v1-3-20261216113658", "choose-station-v1-3-20261216113658", "saved-station-v1-3-20261216113658"];
+  assert.equal(mobileApplication.softwareVersion, '1.3');
+  assert.doesNotMatch(html, /v1-2-|pending approval|awaiting App Store approval/);
+  for (const asset of currentProductAssets) {
     assert.match(html, new RegExp(`/assets/product/${asset}\\.png`));
     assert.match(html, new RegExp(`/assets/product/${asset}\\.webp`));
     await fs.access(new URL(`../assets/product/${asset}.png`, import.meta.url));
     await fs.access(new URL(`../assets/product/${asset}.webp`, import.meta.url));
   }
   await fs.access(new URL('../assets/tubeboard-og-v1-2-20260905103957.png', import.meta.url));
+  const social = await fs.readFile(new URL('../assets/product/tubeboard-og-v1-3-20261216113658.png', import.meta.url));
+  assert.deepEqual([social.readUInt32BE(16), social.readUInt32BE(20)], [1200, 630]);
+  for (const size of [32, 180, 512]) {
+    const path = '/assets/product/tubeboard-icon-v1-3-20261216113658-' + size + '.png';
+    assert.ok(html.includes(path));
+    const icon = await fs.readFile(new URL('..' + path, import.meta.url));
+    assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [size, size]);
+    if (size !== 512) {
+      const receiver = await fs.readFile(new URL('../assets/tubeboard-icon-v3-' + size + '.png', import.meta.url));
+      assert.deepEqual(icon, receiver);
+    }
+  }
 });
 
-test('v1.2 support preserves widget recovery and explains added journeys', async () => {
+test('1.3 support preserves widget recovery and explains added journeys', async () => {
   const html = await fs.readFile(supportPagePath, 'utf8');
 
   assert.match(html, /choose a saved station and then choose one of its available platforms/i);
@@ -166,7 +185,7 @@ test('v1.2 support preserves widget recovery and explains added journeys', async
   assert.match(html, /Route context and live train information are separate/);
   assert.match(html, /Browser live tracking is not available/);
   assert.match(html, /existing monthly, yearly or Lifetime purchase includes the new Premium features/);
-  assert.match(html, /assets\/tubeboard-og-v1-2-20260905103957\.png/);
+  assert.match(html, /assets\/product\/tubeboard-og-v1-3-20261216113658\.png/);
   assert.doesNotMatch(html, /Apple TV|tvOS/i);
 });
 
