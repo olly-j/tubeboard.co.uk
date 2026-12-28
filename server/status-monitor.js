@@ -324,71 +324,68 @@ export function renderStatusPage(snapshot, selectedLineID = null) {
   const selectedLine = STATUS_LINES.some((line) => line.id === selectedLineID) ? selectedLineID : null;
   const checkedText = snapshot.checkedAt
     ? new Date(snapshot.checkedAt).toLocaleString('en-GB', {
-        timeZone: 'Europe/London',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZoneName: 'short'
-      })
+      timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', timeZoneName: 'short'
+    })
     : 'No completed check yet';
   const notice = snapshot.notice
-    ? `<aside class="status-notice" aria-label="Service notice"><strong>TubeBoard notice</strong><p>${escapeHtml(snapshot.notice)}</p></aside>`
+    ? '<aside class="status-notice" aria-label="Service notice"><strong>TubeBoard notice</strong><p>'+escapeHtml(snapshot.notice)+'</p></aside>'
     : '';
-  const lineRows = snapshot.lines.map((line) => {
-    const highlighted = line.id === selectedLine ? ' status-line-selected' : '';
-    const current = line.id === selectedLine ? ' aria-current="true"' : '';
-    return `<article class="status-line${highlighted}" id="line-${escapeHtml(line.id)}"${current}>
-      <header><h2>${escapeHtml(line.name)}</h2><span class="status-badge status-${escapeHtml(line.tubeBoard.state)}">${escapeHtml(displayState(line.tubeBoard.state))}</span></header>
-      <dl>
-        <div><dt>TubeBoard data</dt><dd>${escapeHtml(line.tubeBoard.reason)}</dd></div>
-        <div><dt>Official TfL service</dt><dd><strong>${escapeHtml(line.official.summary)}</strong>${line.official.reason ? ` — ${escapeHtml(line.official.reason)}` : ''}</dd></div>
-      </dl>
-    </article>`;
-  }).join('\n');
-
+  const priority = snapshot.lines.filter(line => line.tubeBoard.state === 'degraded' || line.official.state === 'disrupted');
+  const remaining = snapshot.lines.filter(line => !priority.includes(line));
+  const unknown = snapshot.lines.filter(line => line.tubeBoard.state === 'unknown' || line.official.state === 'unknown').length;
+  const row = (line) => {
+    const id=escapeHtml(line.id);
+    const current=line.id===selectedLine?' aria-current="true"':'';
+    const state=['operational','degraded','unknown'].includes(line.tubeBoard.state)?line.tubeBoard.state:'unknown';
+    return '<article class="status-row line-'+id+'" id="line-'+id+'"'+current+'>'+
+      '<h2><span class="line-band" aria-hidden="true"></span>'+escapeHtml(line.name)+'</h2>'+
+      '<div role="group" aria-label="TubeBoard data"><span class="mobile-label" aria-hidden="true">TubeBoard data</span><span class="status-badge status-'+state+'">'+escapeHtml(displayState(state))+'</span><p>'+escapeHtml(line.tubeBoard.reason)+'</p></div>'+
+      '<div role="group" aria-label="Official TfL service"><span class="mobile-label" aria-hidden="true">Official TfL service</span><strong>'+escapeHtml(line.official.summary)+'</strong>'+(line.official.reason?'<p>'+escapeHtml(line.official.reason)+'</p>':'')+'</div></article>';
+  };
+  const labels='<div class="status-labels" aria-hidden="true"><span>Line</span><span>TubeBoard data</span><span>Official TfL service</span></div>';
+  const priorityRows=priority.length?'<section class="status-priority" aria-label="Lines with problems"><h2>Lines needing attention</h2>'+labels+priority.map(row).join('\n')+'</section>':'';
+  const remainingOpen=remaining.some(line=>line.id===selectedLine)?' open':'';
+  const otherRows=remaining.length?'<details class="status-disclosure"'+remainingOpen+'><summary><h2>'+(priority.length?'Other ':'All ')+remaining.length+' line'+(remaining.length===1?'':'s')+'</h2><span>Show line details</span></summary>'+labels+remaining.map(row).join('\n')+'</details>':'';
+  const noConfirmed=priority.length===0 && !unknown?'<p>No current confirmed line problem is shown by the available checks. Unknown data is not evidence of good service.</p>':'';
   return `<!doctype html>
-<html lang="en-GB">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en-GB"><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TubeBoard data status</title>
   <meta name="description" content="Current TubeBoard data checks and official TfL service information for Underground and London Overground lines.">
-  <meta name="theme-color" content="#f6f6f3">
-  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#101010"><meta name="robots" content="index, follow">
   <link rel="canonical" href="https://tubeboard.co.uk/status">
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/tubeboard-icon-v3-32.png">
-  <link rel="stylesheet" href="/styles-20260820.css">
+  <link rel="stylesheet" href="/styles-20261228-v3.css"><link rel="stylesheet" href="/pages-20261228-v3.css">
 </head>
-<body>
-  <a class="skip-link" href="#main">Skip to content</a>
-  <header class="site-header">
-    <a class="brand" href="/" aria-label="TubeBoard home"><img src="/assets/tubeboard-icon-v3-32.png" alt="" width="32" height="32"><span>TubeBoard</span></a>
-    <nav aria-label="Primary"><a href="/">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
-  </header>
-  <main id="main" class="status-page">
-    <header class="status-intro">
-      <p class="section-context">Data status</p>
-      <h1>${escapeHtml(overallHeading(snapshot.state))}</h1>
-      <p class="legal-lead">${escapeHtml(snapshot.summary)}</p>
-      <p class="status-checked">Last completed check: <time>${escapeHtml(checkedText)}</time></p>
-    </header>
+<body class="interior"><a class="skip-link" href="#main">Skip to content</a>
+<div class="nav-shell"><header class="nav wrap">
+  <a class="brand" href="/" aria-label="TubeBoard home"><img src="/assets/tubeboard-icon-v3-180.png" alt="" width="42" height="42"><strong>TubeBoard</strong></a>
+  <nav aria-label="Main navigation"><a href="/#board">Features</a><a href="/#premium">Premium</a><a href="/support">Support</a></nav>
+</header></div>
+<main id="main" tabindex="-1">
+  <div class="page-hero"><header class="wrap page-intro"><p class="eyebrow">Data status</p>
+    <h1>${escapeHtml(overallHeading(snapshot.state))}</h1><p class="legal-lead">${escapeHtml(snapshot.summary)}</p>
+    <p class="status-checked">Last completed check: <time>${escapeHtml(checkedText)}</time></p>
+  </header></div>
+  <div class="wrap status-content">
     ${notice}
-    <section class="status-explainer" aria-labelledby="status-explainer-title">
-      <h2 id="status-explainer-title">What this page means</h2>
+    <section class="status-summary"><p class="eyebrow dark">TubeBoard data and TfL service</p><h2>${snapshot.lines.length} lines covered</h2>
+      <p>The checker covers the Underground and six London Overground lines; Elizabeth line and DLR are not checked here. If a board is missing times, pull down to refresh, check your connection, then compare with station information.</p>
+      ${unknown?'<p><strong>'+unknown+' line'+(unknown===1?' has':'s have')+' incomplete or unknown data or official status.</strong></p>':''}
+      ${noConfirmed}
+    </section>
+    <section class="status-table" aria-label="Supported line status">${priorityRows}${otherRows}</section>
+    <section class="status-explainer" aria-labelledby="status-explainer-title"><h2 id="status-explainer-title">What this page means</h2>
       <p><strong>TubeBoard data</strong> checks whether representative TfL arrival responses remain usable by the app. <strong>Official TfL service</strong> reports disruption information supplied by TfL. They are different: an official disruption is not automatically a TubeBoard data fault.</p>
       <p>One empty response never declares a line outage. Unknown means the checker is stale, unavailable, outside its evidence window, or still confirming a possible issue.</p>
     </section>
-    <section class="status-lines" aria-label="Supported line status">${lineRows}</section>
-    <section class="status-actions" aria-labelledby="status-actions-title">
-      <h2 id="status-actions-title">Still seeing a problem?</h2>
-      <p>Return to TubeBoard and try the board again. Compare with station information before travelling. If the problem continues, <a href="mailto:support@tubeboard.co.uk">email TubeBoard support</a> with the line, station, approximate time, app version and a screenshot if useful.</p>
-    </section>
-  </main>
-  <footer class="site-footer"><div class="footer-brand"><strong>TubeBoard</strong><p>Live London Tube departures.</p></div><nav aria-label="Footer"><a href="/">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="https://apps.apple.com/gb/app/tubeboard-live-departures/id6779771046">App Store</a></nav><div class="footer-legal"><p>Powered by TfL Open Data. TubeBoard is independent and is not affiliated with, endorsed by or sponsored by Transport for London.</p><p>© 2026 TubeBoard.</p></div></footer>
-</body>
-</html>`;
+    <section class="page-contact status-contact" aria-labelledby="status-actions-title"><div><p class="eyebrow dark">Support</p><h2 id="status-actions-title">Still seeing a problem?</h2></div><div>
+      <p>Return to TubeBoard and try the board again. Compare with station information before travelling. If the problem continues, <a href="mailto:support@tubeboard.co.uk">email TubeBoard support</a> with the line, station, approximate time, app version and a screenshot if useful.</p></div></section>
+  </div>
+</main>
+<footer class="footer"><div class="wrap footer-top"><a class="brand" href="/" aria-label="TubeBoard home"><img src="/assets/tubeboard-icon-v3-180.png" alt="" width="36" height="36"><strong>TubeBoard</strong></a><nav aria-label="Footer"><a href="/privacy">Privacy</a><a href="/status" aria-current="page">Status</a><a href="/support">Support</a><a href="https://apps.apple.com/gb/app/tubeboard-live-departures/id6779771046">App Store</a></nav></div><div class="wrap legal"><p>Powered by TfL Open Data. TubeBoard is independent and is not affiliated with, endorsed by or sponsored by Transport for London.</p><p>© 2026 TubeBoard.</p></div></footer>
+<script defer src="/accordion-links-20261228.js"></script></body></html>`;
 }
 
 function classifyEvidence(observations, official, now) {
