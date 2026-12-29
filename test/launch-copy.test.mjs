@@ -31,7 +31,7 @@ for (const { name, html } of pages) {
       assert.match(match[0], /\bheight="\d+"/);
     }
     const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]);
-    assert.deepEqual(scripts, ['/site-20260724.js']);
+    assert.deepEqual(scripts, name === 'support.html' ? ['/accordion-links-20261228.js', '/site-20260724.js'] : ['/site-20260724.js']);
     assert.doesNotMatch(html, /<iframe|<script[^>]+src="https?:/i);
   });
 }
@@ -44,9 +44,10 @@ test('launch schema and visible links identify the same existing app without cha
   assert.equal(app.downloadUrl, appStoreURL);
   assert.equal(app.isAccessibleForFree, true);
   assert.equal(app.offers.price, '0');
-  for (const match of home.matchAll(/href="(https:\/\/apps.apple.com[^\"]+)"/g)) {
-    assert.equal(match[1], appStoreURL);
-  }
+  const campaign = 'https://apps.apple.com/app/apple-store/id6779771046?pt=128250092&ct=tb-web-organic-202612&mt=8';
+  const links = [...home.matchAll(/href="(https:\/\/apps.apple.com[^\"]+)"/g)];
+  assert.equal(links.length, 4, 'Every intended homepage CTA remains present');
+  for (const match of links) assert.equal(match[1].replaceAll('&amp;', '&'), campaign);
   assert.ok(app.featureList.some((feature) => /Premium Follow a Train/.test(feature)));
   assert.ok(app.featureList.some((feature) => /London Overground/.test(feature)));
   assert.ok(app.featureList.some((feature) => /By destination/.test(feature)));

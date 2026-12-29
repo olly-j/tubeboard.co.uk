@@ -565,6 +565,10 @@ async function readJsonBody(request) {
 }
 
 const trainShareAssets = new Set([
+  '/styles-20261228-v3.css',
+  '/pages-20261228-v3.css',
+  '/train-20261228-v4.js',
+  '/qrcodegen-20261228.js',
   '/train-20261215-v3.js',
   '/train-20260830-v2.css',
   '/assets/fonts/london-underground-regular.ttf',
@@ -663,6 +667,11 @@ function getStaticRelativePath(cleanPath) {
     '/robots.txt',
     '/sitemap.xml',
     '/styles-20260820.css',
+    '/styles-20261228-v3.css',
+    '/pages-20261228-v3.css',
+    '/accordion-links-20261228.js',
+    '/train-20261228-v4.js',
+    '/qrcodegen-20261228.js',
     '/site-20260724.js',
     '/train-20260830-v2.css',
     '/train-20260830-v2.js',
