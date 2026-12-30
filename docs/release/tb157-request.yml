@@ -1,0 +1,74 @@
+# Inert review copy. Activation requires separate approval and a protected environment.
+name: TB-157 website request
+'on':
+  workflow_dispatch:
+    inputs:
+      commitment:
+        description: Public SHA-256 of the independent operator's sealed one-use intent
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: tb157-website-request
+  cancel-in-progress: false
+
+jobs:
+  bind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      request: ${{ steps.bind.outputs.request }}
+    steps:
+      - name: Bind the request to this first run
+        id: bind
+        shell: bash
+        env:
+          COMMITMENT: ${{ inputs.commitment }}
+          DISPATCHER_ID: ${{ vars.TB157_DISPATCHER_ID }}
+          DISPATCH_ACTOR_ID: ${{ github.actor_id }}
+          REQUESTED_BY: ${{ github.actor }}
+          STARTED_BY: ${{ github.triggering_actor }}
+          PROTECTED_REF: ${{ github.ref_protected }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || exit 1
+          [[ "$GITHUB_REPOSITORY" == olly-j/tubeboard.co.uk ]] || exit 1
+          [[ "$GITHUB_REPOSITORY_ID" == 1268224894 && "$GITHUB_REPOSITORY_OWNER_ID" == 75491126 ]] || exit 1
+          [[ "$GITHUB_REF" == refs/heads/main && "$PROTECTED_REF" == true ]] || exit 1
+          [[ "$WORKFLOW_REF" == olly-j/tubeboard.co.uk/.github/workflows/tb157-request.yml@refs/heads/main ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" ]] || exit 1
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$REQUESTED_BY" != olly-j && -n "$REQUESTED_BY" && "$STARTED_BY" == "$REQUESTED_BY" ]] || exit 1
+          [[ "$DISPATCHER_ID" =~ ^[1-9][0-9]*$ && "$DISPATCH_ACTOR_ID" == "$DISPATCHER_ID" ]] || exit 1
+          [[ "$DISPATCHER_ID" != "$GITHUB_REPOSITORY_OWNER_ID" ]] || exit 1
+          [[ "$COMMITMENT" =~ ^[a-f0-9]{64}$ && ! "$COMMITMENT" =~ ^0+$ ]] || exit 1
+          release=4141b1fee705cf243d9a2aaa80cd0bfc43b182fb
+          layer=5c1a7b10f226070a09248c63c78d1afb491598a5b81e52128b12e608c5165ce9
+          request=$(printf '%s\n' tb157-v1 "$GITHUB_REPOSITORY_ID" "$GITHUB_REPOSITORY_OWNER_ID" "$WORKFLOW_REF" "$WORKFLOW_SHA" "$GITHUB_RUN_ID" \
+            "$GITHUB_RUN_ATTEMPT" "$DISPATCH_ACTOR_ID" "$release" "$layer" "$COMMITMENT" | shasum -a 256)
+          request=$(cut -d' ' -f1 <<< "$request")
+          [[ "$request" =~ ^[a-f0-9]{64}$ ]] || exit 1
+          printf 'request=%s\n' "$request" >> "$GITHUB_OUTPUT"
+          printf 'TB-157 request %s\nRelease %s\nLayer %s\nIntent %s\n' \
+            "$request" "$release" "$layer" "$COMMITMENT" >> "$GITHUB_STEP_SUMMARY"
+
+  review:
+    name: Review request ${{ needs.bind.outputs.request }}
+    needs: bind
+    if: ${{ github.run_attempt == '1' && github.ref_protected && github.ref == 'refs/heads/main' }}
+    environment: tb157-attended-website
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record the reviewed request without granting execution
+        shell: bash
+        env:
+          REQUEST: ${{ needs.bind.outputs.request }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST" =~ ^[a-f0-9]{64}$ && ! "$REQUEST" =~ ^0+$ ]] || exit 1
+          printf 'Review complete for %s. Independent release admission still required.\n' "$REQUEST" >> "$GITHUB_STEP_SUMMARY"
